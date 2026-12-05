@@ -7,6 +7,7 @@ MCP server for the **ChatGPT Advertiser API** — manage campaigns, ad groups, a
 - **Create campaigns → ad groups → ads** in one chain (or one call via `create_campaign_hierarchy`)
 - **Upload creatives**, manage **audiences**, configure **conversions & pixels**, read **insights**
 - **108 tools**; every `create_*` returns the ID the next call needs
+- Reads are marked read-only for auto-approval; `OPENAI_ADS_READ_ONLY=1` exposes only the 45 read tools for analysis agents
 
 ## 1. Get an API key
 
@@ -65,7 +66,7 @@ All configs use env var `OPENAI_ADS_API_KEY` (alias `CHATGPT_ADS_API_KEY`). Mult
 claude mcp add chatgpt-openai-ads -e OPENAI_ADS_API_KEY=sk-ads-... -- npx -y @denisixnpm/chatgpt-openai-ads-mcp@latest
 ```
 
-> `@latest` auto-updates on restart; pin with `@0.2.0` for reproducibility. stdio only — wrap with `mcp-remote` if you need HTTP.
+> `@latest` auto-updates on restart; pin with `@0.3.0` for reproducibility. stdio only — wrap with `mcp-remote` if you need HTTP.
 
 ## 3. Verify
 
@@ -84,7 +85,7 @@ Every tool accepts optional `ad_account_id` (overrides the env default). IDs cha
 | Campaigns | 7 | `list_campaigns`, `get_campaign`, `create_campaign`, `update_campaign`, `activate_campaign`, `pause_campaign`, `archive_campaign` |
 | Ad Groups | 7 | `list_ad_groups`, `get_ad_group`, `create_ad_group`, `update_ad_group`, `activate_ad_group`, `pause_ad_group`, `archive_ad_group` |
 | Ads | 9 | `list_ads`, `get_ad`, `create_ad`, `update_ad`, `create_ad_preview`, `activate_ad`, `pause_ad`, `archive_ad`, `get_ad_landing_page_crawl` |
-| Insights | 7 | `get_ad_account_insights`, `get_campaign_insights`, `get_ad_group_insights`, `get_ad_insights`, `get_conversion_insights`, `get_hotel_insights`, `get_hotel_insights_timeseries` |
+| Insights | 8 | `get_ad_account_insights`, `get_campaign_insights`, `get_ad_group_insights`, `get_ad_insights`, `get_conversion_insights`, `get_agent_insights`, `get_hotel_insights`, `get_hotel_insights_timeseries` |
 | Files | 2 | `upload_image` (https URL or base64), `upload_audience_file` (CSV/TXT base64 → file_id) |
 | Audiences | 12 | `list_custom_audiences`, `create_custom_audience`, `get_custom_audience`, `archive_custom_audience`, `add_audience_members`, `remove_audience_members`, `replace_audience_members`, `merge_custom_audiences`, `get_audience_operation`, `list_audience_operations`, `cancel_audience_operation`, `resume_audience_operation` |
 | Business Agents | 7 | `list_business_agent_tools`, `list_business_agents`, `create_business_agent`, `get_business_agent`, `update_business_agent`, `preview_business_agent`, `publish_business_agent` |
@@ -93,7 +94,7 @@ Every tool accepts optional `ad_account_id` (overrides the env default). IDs cha
 | Conversions | 6 | `create_conversion_pixel`, `list_conversion_pixels`, `create_conversion_api_key`, `create_conversion_event_setting`, `list_conversion_event_settings`, `list_conversion_events` |
 | Product Feeds | 12 | `create_product_feed`, `list_product_feeds`, `archive_product_feed`, `list_product_feed_uploads`, `query_product_feed_products`, `patch_product_feed_products`, `get_product_feed_sftp_access`, `create_product_feed_sftp_access`, `activate_product_feed_sftp_access`, `pause_product_feed_sftp_access`, `get_product_feed_settings`, `update_product_feed_settings` |
 | Geo & Partner | 3 | `search_geo_lookup`, `create_partner_data_upload`, `get_partner_data_upload` |
-| Workflows | 2 | `create_campaign_hierarchy` (campaign → ad group → ad in one call), `poll_audience_operation` |
+| Workflows | 1 | `create_campaign_hierarchy` (campaign → ad group → ad in one call) |
 | Audit Logs | 1 | `list_audit_logs` |
 | Sandbox | 4 | `create_ad_eligibility_job`, `get_ad_eligibility_job`, `get_ad_eligibility_job_results`, `cancel_ad_eligibility_job` |
 | Bulk (preview) | 3 | `submit_bulk_mutation_job`, `get_bulk_mutation_job`, `list_bulk_mutation_job_operations` |
@@ -104,9 +105,9 @@ Notes: bulk jobs are a limited preview (404 = not enabled for the account). Serv
 
 1. **Discover** — `list_campaigns`, `list_ad_groups`, `list_ads`, `search_geo_lookup`, `list_custom_audiences`
 2. **Create** — `create_campaign` → `create_ad_group` (needs `campaign_id` + `bidding_config`) → `create_ad` (needs `ad_group_id` + creative); or `create_campaign_hierarchy` for all three at once
-3. **Monitor** — `get_ad` (`review_status`), `get_*_insights`, `poll_audience_operation`
+3. **Monitor** — `get_ad` (`review_status`), `get_*_insights`, `get_audience_operation`
 
-Atomic `create_*` tools give per-resource control (different bidding configs, product sets, …); the hierarchy tool trades control for speed. On partial hierarchy failure, earlier objects remain — clean up with `archive_*`.
+Atomic `create_*` tools give per-resource control (different bidding configs, product sets, …); the hierarchy tool trades control for speed. On partial hierarchy failure, earlier objects remain: the error lists their IDs; retry with the same `idempotency_key` to resume, or clean up with `archive_*`.
 
 ## 6. Environment
 
@@ -114,13 +115,14 @@ Atomic `create_*` tools give per-resource control (different bidding configs, pr
 |---|---|---|
 | `OPENAI_ADS_API_KEY` | Advertiser API key (alias `CHATGPT_ADS_API_KEY`, lower priority) | — (required) |
 | `OPENAI_AD_ACCOUNT_ID` | Default ad account (alias `CHATGPT_AD_ACCOUNT_ID`); per-tool `ad_account_id` wins | — |
+| `OPENAI_ADS_READ_ONLY` | `1`/`true`/`yes` registers only read tools (`get_*`, `list_*`, `search_*`, `query_*`) | off |
 | `OPENAI_ADS_BASE_URL` | API base URL override (https on `*.openai.com` only; localhost allowed for tests) | `https://api.ads.openai.com/v1` |
 
 ## 7. Troubleshooting
 
 - **401** → key missing/invalid/expired; regenerate at Ads Manager → Settings → API Keys, restart agent.
 - **403** → account not enabled for the resource (conversions, brand updates need partner enablement).
-- **429** → rate limited; honor `Retry-After` in the error text.
+- **429 / 5xx** → GETs and requests with an idempotency key (all `create_*` tools generate one) are retried twice automatically, honoring `Retry-After` up to 20 s; longer waits come back in the error text. Requests time out after 60 s (uploads 10 min).
 - **`review_status: pending`** after `create_ad` → normal; takes minutes. Monitor with `get_ad`.
 - Still stuck → [open an issue](https://github.com/denisix/chatgpt-openai-ads-mcp/issues) with the tool name + error text (never the full key).
 
@@ -144,6 +146,8 @@ npm run inspect   # MCP Inspector
 Local mock end-to-end: `OPENAI_ADS_API_KEY=sk-ads-test OPENAI_ADS_BASE_URL=http://localhost:17892/v1 npx -y @denisixnpm/chatgpt-openai-ads-mcp`, then Inspector → initialize → tools/list → tools/call `get_ad_account`.
 
 API docs: <https://developers.openai.com/ads/api-overview> + <https://developers.openai.com/ads/openapi.json>.
+
+Spec conformance: `test/spec-conformance.test.ts` checks every operation, parameter and body field (enums, bounds, patterns, nullability, required) of `test/fixtures/openapi.json` against the tools. After an API update: `curl -sSLo test/fixtures/openapi.json https://developers.openai.com/ads/openapi.json && npm test`, then fix whatever it lists.
 
 Publish: `npm publish` (scoped public access is preconfigured).
 

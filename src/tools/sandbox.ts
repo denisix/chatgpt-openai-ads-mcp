@@ -12,13 +12,20 @@ export function registerSandboxTools(server: McpServer) {
     {
       ad_account_id: acct,
       idempotency_key: idem,
-      ad_account_id_body: z.string().describe("Ad account ID evaluated (body.ad_account_id)."),
-      campaign_id: z.string(),
-      association_id: z.string(),
-      enrollment_generation: z.number().int(),
-      consent_revision: z.number().int(),
-      evaluation_context: z.object({ country_code: z.string(), locale: z.string(), region_code: z.string() }),
-      queries: z.array(z.object({ query_id: z.string(), prompt: z.string() })).min(1),
+      ad_account_id_body: z.string().min(1).describe("Ad account ID evaluated (body.ad_account_id)."),
+      campaign_id: z.string().min(1),
+      association_id: z.string().min(1).max(256),
+      enrollment_generation: z.number().int().min(1),
+      consent_revision: z.number().int().min(1),
+      evaluation_context: z.object({
+        country_code: z.string().min(1).max(8),
+        locale: z.string().min(1).max(32),
+        region_code: z.string().min(1).max(64),
+      }),
+      queries: z
+        .array(z.object({ query_id: z.string().min(1).max(128), prompt: z.string().min(1).max(65536) }))
+        .min(1)
+        .max(1000),
     },
     async ({ ad_account_id, idempotency_key, ad_account_id_body, ...rest }) =>
       out(
@@ -49,8 +56,8 @@ export function registerSandboxTools(server: McpServer) {
     {
       ad_account_id: acct,
       batch_id: batchId,
-      offset: z.number().int().min(0).optional(),
-      limit: z.number().int().min(1).optional(),
+      offset: z.number().int().min(0).max(1000).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
     },
     async ({ ad_account_id, batch_id, offset, limit }) =>
       out(

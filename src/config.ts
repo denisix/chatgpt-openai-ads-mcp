@@ -12,6 +12,7 @@ const EnvSchema = z.object({
   OPENAI_AD_ACCOUNT_ID: z.string().optional(),
   CHATGPT_AD_ACCOUNT_ID: z.string().optional(),
   OPENAI_ADS_BASE_URL: optionalUrl,
+  OPENAI_ADS_READ_ONLY: z.string().optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
@@ -45,4 +46,9 @@ export function resolveAdAccountId(explicit?: string): string | undefined {
   if (trimmed) return trimmed;
   const env = getEnv();
   return env.OPENAI_AD_ACCOUNT_ID?.trim() || env.CHATGPT_AD_ACCOUNT_ID?.trim() || undefined;
+}
+
+/** OPENAI_ADS_READ_ONLY=1/true/yes: expose only tools that cannot change anything. */
+export function isReadOnly(): boolean {
+  return /^(1|true|yes)$/i.test(getEnv().OPENAI_ADS_READ_ONLY?.trim() ?? "");
 }

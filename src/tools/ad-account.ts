@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { adsRequest, requireIdempotencyKey } from "../lib/ads-client.js";
-import { acct, dateField, idem, out } from "../lib/validators.js";
+import { acct, dateField, idem, listParams, out, restQuery } from "../lib/validators.js";
 
 export function registerAdAccountTools(server: McpServer) {
   server.tool(
@@ -13,9 +13,10 @@ export function registerAdAccountTools(server: McpServer) {
 
   server.tool(
     "list_ad_accounts",
-    "Ad accounts accessible to this key/OAuth token; use ids as ad_account_id elsewhere.",
-    { ad_account_id: acct },
-    async ({ ad_account_id }) => out(await adsRequest({ method: "GET", path: "/ad_accounts", adAccountId: ad_account_id }))
+    "Ad accounts accessible to this key/OAuth token (paginated); use ids as ad_account_id elsewhere.",
+    { ad_account_id: acct, limit: listParams.limit, after: listParams.after, before: listParams.before },
+    async ({ ad_account_id, ...rest }) =>
+      out(await adsRequest({ method: "GET", path: "/ad_accounts", query: restQuery(rest), adAccountId: ad_account_id }))
   );
 
   server.tool(
@@ -27,7 +28,7 @@ export function registerAdAccountTools(server: McpServer) {
       account_name: z.string().optional().describe("Internal name (Ads Manager)."),
       brand_name: z.string().optional().describe("Public advertiser name shown in ads."),
       name: z.string().optional().describe("Legacy: sets legal, account and brand name at once."),
-      url: z.string().url().optional().describe("Brand website URL."),
+      url: z.string().url().max(2048).optional().describe("Brand website URL."),
       favicon_file_id: z.string().optional().describe("file_id from upload_image with purpose=account_favicon."),
     },
     async ({ ad_account_id, ...rest }) => {
@@ -144,7 +145,7 @@ export function registerAdAccountTools(server: McpServer) {
       expected_revision: z.number().int().min(0).describe("`revision` from the latest list response."),
       start_date: dateField.optional().describe("First allowed day YYYY-MM-DD."),
       end_date: dateField.nullable().optional().describe("Exclusive end date, or null for none."),
-      window_id: z.string().nullable().optional().describe("Optional existing window id."),
+      window_id: z.string().min(1).nullable().optional().describe("Existing rule id to edit; null creates a separate schedule; omit for legacy upsert."),
     },
     async ({ ad_account_id, ...rest }) => {
       const body: Record<string, unknown> = {};
@@ -159,7 +160,7 @@ export function registerAdAccountTools(server: McpServer) {
     {
       ad_account_id: acct,
       expected_revision: z.number().int().min(0).describe("`revision` from the latest list response."),
-      window_id: z.string().optional(),
+      window_id: z.string().min(1).optional(),
     },
     async ({ ad_account_id, ...rest }) => {
       const body: Record<string, unknown> = {};
@@ -172,8 +173,8 @@ export function registerAdAccountTools(server: McpServer) {
     "create_ad_account_creation_session",
     "Partner flow: start an ad account creation session; advertiser returns to return_uri with your state. Idempotency key auto-generated if omitted.",
     {
-      return_uri: z.string().url().describe("Where to send the advertiser afterwards."),
-      state: z.string().min(1).describe("Opaque value echoed back (CSRF/correlation)."),
+      return_uri: z.string().url().max(2048).describe("Where to send the advertiser afterwards."),
+      state: z.string().min(1).max(512).describe("Opaque value echoed back (CSRF/correlation)."),
       idempotency_key: idem,
     },
     async ({ return_uri, state, idempotency_key }) =>

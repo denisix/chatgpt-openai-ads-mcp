@@ -45,9 +45,9 @@ export function registerConversionTools(server: McpServer) {
       ad_account_id: acct,
       name: z.string().min(1).describe("Event setting name."),
       event_type: z.string().min(1).describe("e.g. order_created, page_viewed, custom, app_installed."),
-      custom_event_name: z.string().min(1).max(64).regex(/^[a-z0-9_-]+$/).optional().describe("Required if event_type=custom."),
+      custom_event_name: z.string().min(1).optional().describe("Required if event_type=custom."),
       attribution_window_days: z.number().int().default(30).describe("Use 30 (the only documented value)."),
-      source_ids: z.array(z.string().min(1)).length(1).describe("Exactly one source `id` (clidsrc_...) from create_conversion_pixel (not pixel_id)."),
+      source_ids: z.array(z.string().min(1)).min(1).describe("Source `id`s (clidsrc_...) from create_conversion_pixel (not pixel_id)."),
     },
     async ({ ad_account_id, ...rest }) =>
       out(await adsRequest({ method: "POST", path: "/conversions/event_settings", body: rest, adAccountId: ad_account_id }))

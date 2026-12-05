@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { isReadOnly } from "../config.js";
 import { registerAdAccountTools } from "./ad-account.js";
 import { registerCampaignTools } from "./campaigns.js";
 import { registerAdGroupTools } from "./ad-groups.js";
@@ -17,7 +18,20 @@ import { registerAuditLogTools } from "./audit-logs.js";
 import { registerSandboxTools } from "./sandbox.js";
 import { registerBulkTools } from "./bulk.js";
 
-export function registerAllTools(server: McpServer): void {
+// Naming convention decides the hints: reads never change state; these prefixes delete, stop or overwrite.
+const READ = /^(get|list|search|query)_/;
+const DESTRUCTIVE = /^(archive|delete|remove|replace|cancel)_/;
+
+/** Register every tool with MCP hints; in read-only mode skip anything that writes. */
+export function registerAllTools(mcp: McpServer): void {
+  const readOnly = isReadOnly();
+  const server = Object.create(mcp) as McpServer;
+  // Every tool is registered as tool(name, description, shape, handler).
+  server.tool = ((name: string, description: string, shape: never, cb: never) => {
+    const read = READ.test(name);
+    if (readOnly && !read) return undefined;
+    return mcp.tool(name, description, shape, { readOnlyHint: read, destructiveHint: !read && DESTRUCTIVE.test(name), openWorldHint: true }, cb);
+  }) as never;
   registerAdAccountTools(server);
   registerCampaignTools(server);
   registerAdGroupTools(server);

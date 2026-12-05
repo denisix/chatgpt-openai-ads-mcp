@@ -1,11 +1,10 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { adsRequest } from "../lib/ads-client.js";
-import { validateExternalUrl } from "../lib/ssrf-guard.js";
 import { acct, listParams, out, restQuery } from "../lib/validators.js";
 
 const productFilter = z.array(
-  z.object({ field: z.string(), operator: z.enum(["in", "gt", "gte", "lt", "lte"]), values: z.array(z.string()) })
+  z.object({ field: z.string(), operator: z.enum(["in", "not_in", "gt", "gte", "lt", "lte", "contains", "not_contains", "starts_with"]), values: z.array(z.string()) })
 );
 
 export function registerProductFeedTools(server: McpServer) {
@@ -14,14 +13,11 @@ export function registerProductFeedTools(server: McpServer) {
     "Create a product feed (merchant catalog); configure SFTP afterwards if needed.",
     {
       ad_account_id: acct,
-      name: z.string().min(1).max(1000).optional().describe("Feed name."),
+      name: z.string().max(255).describe("Feed name."),
       countries: z.array(z.string()).optional().describe('Target countries, e.g. ["US"].'),
-      url: z.string().url().optional().describe("Hosted feed URL (not in the published spec; may be ignored)."),
     },
-    async ({ ad_account_id, ...rest }) => {
-      if (typeof rest.url === "string" && rest.url) validateExternalUrl(rest.url, { requireHttps: true, paramName: "url" });
-      return out(await adsRequest({ method: "POST", path: "/feeds", body: rest, adAccountId: ad_account_id }));
-    }
+    async ({ ad_account_id, ...rest }) =>
+      out(await adsRequest({ method: "POST", path: "/feeds", body: rest, adAccountId: ad_account_id }))
   );
 
   server.tool(
@@ -29,8 +25,10 @@ export function registerProductFeedTools(server: McpServer) {
     "List product feeds; feed_id chains to query/patch/sftp/settings tools.",
     {
       ad_account_id: acct,
-      ...listParams,
-      include: z.array(z.string()).optional(),
+      limit: listParams.limit,
+      after: listParams.after,
+      before: listParams.before,
+      include: z.array(z.enum(["product_count"])).optional().describe("product_count adds per-feed product counts."),
     },
     async ({ ad_account_id, ...rest }) =>
       out(await adsRequest({ method: "GET", path: "/feeds", query: restQuery(rest), adAccountId: ad_account_id }))
@@ -52,6 +50,7 @@ export function registerProductFeedTools(server: McpServer) {
     "Feed ingestion history — debug catalog fetch issues.",
     {
       ad_account_id: acct,
+      paginate: z.boolean().optional(),
       limit: z.number().int().min(1).max(100).optional(),
       after: z.string().optional(),
       before: z.string().optional(),
@@ -67,7 +66,7 @@ export function registerProductFeedTools(server: McpServer) {
       ad_account_id: acct,
       feed_id: z.string().min(1).describe("Product feed ID."),
       filters: productFilter.optional().describe("Product filters."),
-      limit: z.number().int().min(1).max(100).optional(),
+      limit: z.number().int().min(1).max(500).optional(),
       after: z.string().optional(),
     },
     async ({ ad_account_id, feed_id, ...rest }) =>
@@ -83,20 +82,28 @@ export function registerProductFeedTools(server: McpServer) {
 
   server.tool(
     "patch_product_feed_products",
-    "Delta-update product availability/prices without a full re-upload.",
+    "Delta-update variant availability/prices without a full re-upload.",
     {
       ad_account_id: acct,
       feed_id: z.string().min(1).describe("Product feed ID."),
       products: z
         .array(
           z.object({
-            item_id: z.string().optional(),
-            availability: z.string().optional().describe("e.g. in_stock, out_of_stock"),
-            price: z.string().optional().describe("Price string, e.g. '19.99 USD'"),
+            id: z.string().min(1).describe("Product ID in the feed."),
+            variants: z
+              .array(
+                z.object({
+                  id: z.string().min(1).describe("Variant ID."),
+                  title: z.string().optional(),
+                  price: z.object({ amount: z.number().int().min(0), currency: z.string().length(3).describe("ISO 4217, e.g. USD.") }).optional(),
+                  availability: z.object({ available: z.boolean().optional(), status: z.string().optional().describe("e.g. in_stock, out_of_stock.") }).optional(),
+                })
+              )
+              .min(1),
           })
         )
         .min(1)
-        .describe("Products to patch."),
+        .describe("Products to patch, each with the variants to change."),
     },
     async ({ ad_account_id, feed_id, products }) =>
       out(
@@ -174,7 +181,7 @@ export function registerProductFeedTools(server: McpServer) {
     {
       ad_account_id: acct,
       feed_id: z.string().min(1).describe("Product feed ID."),
-      name: z.string().min(1).optional(),
+      name: z.string().min(1).max(255).optional(),
       is_search_eligible_respected: z.boolean().optional(),
     },
     async ({ ad_account_id, feed_id, ...rest }) =>

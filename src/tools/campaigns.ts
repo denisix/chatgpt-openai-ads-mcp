@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { adsRequest } from "../lib/ads-client.js";
-import { acct, idem, listParams, out, restQuery } from "../lib/validators.js";
+import { adsRequest, requireIdempotencyKey } from "../lib/ads-client.js";
+import { acct, idem, landingPage, listParams, out, restQuery, unixTime } from "../lib/validators.js";
 
 const budget = z
   .object({
@@ -10,13 +10,54 @@ const budget = z
   })
   .describe("Budget caps in micros (1 USD = 1,000,000).");
 
+const locations = z.object({
+  countries: z.array(z.string()).optional(),
+  include: z
+    .array(z.object({ id: z.string(), name: z.string().optional(), type: z.string().optional(), country_code: z.string().optional(), region_code: z.string().optional() }))
+    .max(2500)
+    .optional(),
+});
+
+/** create_campaign body fields; reused by create_campaign_hierarchy. */
+export const campaignCreateFields = {
+  name: z.string().min(3).max(1000).regex(/.*\S.*/).describe("Campaign name 3–1000 chars."),
+  status: z.enum(["active", "paused"]).describe("Initial status; use activate/pause tools after."),
+  budget,
+  description: z.string().optional(),
+  start_time: unixTime.optional().describe("Start unix seconds."),
+  end_time: unixTime.optional().describe("End unix seconds."),
+  bidding_type: z.enum(["impressions", "clicks", "conversions"]).optional(),
+  objective: z.enum(["reach", "clicks", "conversions"]).optional().describe("Campaign objective."),
+  billing_event_type: z.enum(["impression", "click"]).optional(),
+  mode: z.enum(["product_feed", "business_agent"]).optional().describe("Catalog or business-agent campaign mode."),
+  product_feed_id: z.string().optional().describe("Feed ID if mode=product_feed."),
+  business_agent_id: z.string().optional().describe("Business agent ID if mode=business_agent."),
+  targeting: z
+    .object({
+      locations: locations.optional(),
+      excluded_locations: locations.optional(),
+      custom_audiences: z.object({ ids: z.array(z.string()) }).optional(),
+      excluded_custom_audiences: z.object({ ids: z.array(z.string()) }).optional(),
+      platforms: z
+        .object({ included: z.array(z.enum(["ios_app", "android_app", "web", "desktop_web", "ios_web", "android_web"])).min(1) })
+        .nullable()
+        .optional()
+        .describe("ChatGPT platforms; web = all web. null = no restriction."),
+    })
+    .nullable()
+    .optional()
+    .describe("Targeting (locations, audiences, platforms). Resolve location IDs via search_geo_lookup first."),
+  landing_page_configuration: landingPage.optional(),
+  conversion_event_setting_ids: z.array(z.string()).optional().describe("Conversion event setting IDs."),
+};
+
 export function registerCampaignTools(server: McpServer) {
   server.tool(
     "list_campaigns",
     "List campaigns (paginated). Returned campaign_id chains to get/update_campaign, create_ad_group, insights.",
     {
       ad_account_id: acct,
-      name: z.string().min(3).max(1000).optional().describe("Filter by name (partial, min 3 chars)."),
+      name: z.string().min(3).max(1000).regex(/.*\S.*/).optional().describe("Filter by name (partial, min 3 chars)."),
       ...listParams,
       include: z.array(z.enum(["serving_issues"])).optional().describe("Optional includes."),
     },
@@ -49,37 +90,7 @@ export function registerCampaignTools(server: McpServer) {
     {
       ad_account_id: acct,
       idempotency_key: idem,
-      name: z.string().min(3).max(1000).regex(/.*\S.*/).describe("Campaign name 3–1000 chars."),
-      status: z.enum(["active", "paused"]).optional().describe("Initial status; use activate/pause tools after."),
-      budget,
-      description: z.string().optional(),
-      start_time: z.number().int().optional().describe("Start unix seconds (946684800–4102444800)."),
-      end_time: z.number().int().optional().describe("End unix seconds."),
-      bidding_type: z.enum(["impressions", "clicks", "conversions"]).optional(),
-      objective: z.enum(["reach", "clicks", "conversions"]).optional().describe("Campaign objective."),
-      billing_event_type: z.enum(["impression", "click"]).optional(),
-      mode: z.enum(["product_feed", "business_agent"]).optional().describe("Catalog or business-agent campaign mode."),
-      product_feed_id: z.string().optional().describe("Feed ID if mode=product_feed."),
-      business_agent_id: z.string().optional().describe("Business agent ID if mode=business_agent."),
-      targeting: z
-        .object({
-          locations: z
-            .object({
-              include: z
-                .array(z.object({ id: z.string(), name: z.string().optional(), type: z.string().optional(), country_code: z.string().optional(), region_code: z.string().optional() }))
-                .optional(),
-              countries: z.array(z.string()).optional(),
-            })
-            .optional(),
-          excluded_locations: z.object({ include: z.array(z.object({ id: z.string() })).optional() }).optional(),
-          custom_audiences: z.object({ ids: z.array(z.string()) }).optional(),
-          excluded_custom_audiences: z.object({ ids: z.array(z.string()) }).optional(),
-          platforms: z.object({ included: z.array(z.string()) }).optional(),
-        })
-        .optional()
-        .describe("Targeting (locations, audiences, platforms). Resolve location IDs via search_geo_lookup first."),
-      landing_page_configuration: z.object({ query_string_template: z.string().optional() }).optional(),
-      conversion_event_setting_ids: z.array(z.string()).optional().describe("Conversion event setting IDs."),
+      ...campaignCreateFields,
     },
     async ({ ad_account_id, idempotency_key, ...rest }) =>
       out(
@@ -88,7 +99,7 @@ export function registerCampaignTools(server: McpServer) {
           path: "/campaigns",
           body: rest,
           adAccountId: ad_account_id,
-          idempotencyKey: idempotency_key?.trim() || undefined,
+          idempotencyKey: requireIdempotencyKey(idempotency_key),
         })
       )
   );
@@ -103,13 +114,10 @@ export function registerCampaignTools(server: McpServer) {
       status: z.enum(["active", "paused", "archived"]).optional(),
       budget: budget.optional(),
       description: z.string().nullable().optional(),
-      start_time: z.number().int().nullable().optional(),
-      end_time: z.number().int().nullable().optional(),
-      bidding_type: z.enum(["impressions", "clicks", "conversions"]).optional(),
-      objective: z.enum(["reach", "clicks", "conversions"]).optional(),
-      billing_event_type: z.enum(["impression", "click"]).optional(),
-      targeting: z.record(z.unknown()).optional(),
-      landing_page_configuration: z.record(z.unknown()).optional(),
+      start_time: unixTime.nullable().optional(),
+      end_time: unixTime.nullable().optional(),
+      targeting: campaignCreateFields.targeting.describe("Same shape as create_campaign. {platforms: null} clears only platforms; targeting: null resets all targeting."),
+      landing_page_configuration: landingPage.nullable().optional(),
       conversion_event_setting_ids: z.array(z.string()).optional(),
     },
     async ({ ad_account_id, campaign_id, ...rest }) =>

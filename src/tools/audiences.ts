@@ -116,9 +116,9 @@ export function registerAudienceTools(server: McpServer) {
       idempotency_key: idemRequired,
       expected_revision: z.number().int().min(0).describe("Current membership_revision (required)."),
       file_id: z.string().min(1).describe("Replacement file ID from upload_audience_file."),
-      filename: z.string().optional(),
+      filename: z.string().min(1).max(255).optional(),
       mimetype: z.enum(["text/csv", "text/plain"]).optional(),
-      file_size: z.number().int().optional(),
+      file_size: z.number().int().min(1).max(500000000).optional(),
       identifier_type: identifierType.optional(),
       identifier_resolution: z.enum(["auto"]).optional(),
     },
@@ -142,7 +142,6 @@ export function registerAudienceTools(server: McpServer) {
       idempotency_key: idemRequired,
       name: z.string().min(3).max(1000).regex(/.*\S.*/).describe("Merged audience name 3–1000 chars."),
       custom_audience_ids: z.array(z.string().min(1)).min(2).max(64).describe("2–64 source audience IDs."),
-      description: z.string().optional(),
     },
     async ({ ad_account_id, idempotency_key, ...rest }) =>
       out(
@@ -180,8 +179,8 @@ export function registerAudienceTools(server: McpServer) {
     {
       ad_account_id: acct,
       custom_audience_id: z.string().min(1).describe("Custom audience ID."),
-      limit: z.number().int().min(1).max(500).optional(),
-      cursor: z.string().optional().describe("Cursor from a previous response."),
+      limit: z.number().int().min(1).max(100).optional(),
+      cursor: z.string().min(1).optional().describe("Cursor from a previous response."),
     },
     async ({ ad_account_id, custom_audience_id, limit, cursor }) =>
       out(

@@ -16,7 +16,7 @@ const insightFields = {
   filters: z.array(z.string()).optional().describe('JSON filters ANDed: {"field":"campaign.id","operator":"IN","value":["cmpn_1"]}. Operators IN/GREATER_THAN/LESS_THAN.'),
   fields: z.array(z.string()).optional().describe('Metric/column names, e.g. ["campaign.id","campaign.name","campaign.clicks","campaign.spend","campaign.impressions"]. Prefix metrics with the level (ad.clicks).'),
   sort: z.array(z.string()).optional().describe('JSON sort: {"field":"ad.clicks","direction":"desc"}.'),
-  segments: z.array(z.enum(["product", "country", "device", "platform"])).max(1).optional().describe("At most one breakdown; platform needs fields [\"platform\"]."),
+  segments: z.array(z.enum(["product", "country", "device", "platform", "hotel"])).max(1).optional().describe("At most one breakdown; platform needs fields [\"platform\"]; hotel = hotel-property reporting (enrolled accounts)."),
   override_segment_group_order: z.array(z.string()).optional().describe('Row grouping order, e.g. ["product","ad_account"].'),
   includes: z.array(z.enum(["zero_impression_items", "zero_impression_products"])).max(1).optional().describe("Zero-row expansion."),
   attribution_window_days: z.union([z.literal(7), z.literal(14), z.literal(30)]).optional().describe("Click attribution window (default 30)."),
@@ -119,14 +119,25 @@ export function registerInsightTools(server: McpServer) {
   );
 
   server.tool(
+    "get_agent_insights",
+    "Business Agent conversation stats (conversations, avg user turns, return visits) for the account's published agent over the latest 1/7/14/30-day UTC window. Not ad-attributed; null = data unavailable, not zero.",
+    {
+      ad_account_id: acct,
+      window_days: z.union([z.literal(1), z.literal(7), z.literal(14), z.literal(30)]).optional().describe("Window length (default 7)."),
+    },
+    async ({ ad_account_id, window_days }) =>
+      out(await adsRequest({ method: "GET", path: "/ad_account/agent_insights", query: restQuery({ window_days }), adAccountId: ad_account_id }))
+  );
+
+  server.tool(
     "get_hotel_insights",
     "Hotel property insights (accounts with hotel feeds). Dates inclusive, account timezone; explicit attribution settings rejected.",
     {
       ...hotelFields,
       include_zero_activity: z.boolean().optional(),
-      time_granularity: z.string().optional().describe("Per the API's HotelInsightsGranularity enum (e.g. daily)."),
-      breakdown: z.string().optional().describe("Per the API's HotelInsightsBreakdown enum."),
-      sort_field: z.string().optional(),
+      time_granularity: z.enum(["none", "daily", "monthly"]).optional(),
+      breakdown: z.enum(["campaign", "ad_group", "ad"]).optional(),
+      sort_field: z.enum(["impressions", "clicks", "spend", "ctr", "cpc", "cpm"]).optional(),
       sort_direction: z.enum(["asc", "desc"]).optional(),
       limit: z.number().int().min(1).max(2000).optional(),
       after: z.string().max(8192).optional(),

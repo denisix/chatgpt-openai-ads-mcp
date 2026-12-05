@@ -23,9 +23,14 @@ export function registerGeoPartnerTools(server: McpServer) {
       ad_account_id: acct,
       data_type: z.enum(["identity_graph"]).describe("Partner data type."),
       snapshot_date: dateField.describe("Snapshot date YYYY-MM-DD."),
-      file_name: z.string().min(1).describe("Name of the file you will upload."),
-      file_size_bytes: z.number().int().min(1).describe("Exact file size in bytes."),
-      sha256: z.string().regex(/^[0-9a-fA-F]{64}$/).describe("SHA-256 hex digest of the file."),
+      file_name: z
+        .string()
+        .min(1)
+        .max(200)
+        .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*\.parquet$/, "Must be a .parquet file name")
+        .describe("Name of the .parquet file you will upload."),
+      file_size_bytes: z.number().int().min(1).max(107374182400).describe("Exact file size in bytes (max 100 GiB)."),
+      sha256: z.string().regex(/^[0-9a-f]{64}$/, "Lowercase hex SHA-256").describe("Lowercase SHA-256 hex digest of the file."),
     },
     async ({ ad_account_id, ...rest }) =>
       out(await adsRequest({ method: "POST", path: "/partner_data/uploads", body: rest, adAccountId: ad_account_id }))

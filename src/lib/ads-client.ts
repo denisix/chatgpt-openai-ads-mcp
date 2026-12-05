@@ -12,6 +12,14 @@ export type AdsRequestOptions = {
   formData?: FormData;
 };
 
+const TIMEOUT_MS = 60_000;
+const UPLOAD_TIMEOUT_MS = 600_000;
+const MAX_RETRIES = 2;
+const BACKOFF_MS = [500, 1000];
+const MAX_RETRY_WAIT_MS = 20_000; // longer Retry-After goes back to the agent instead of blocking the call
+const RETRY_STATUS = new Set([429, 500, 502, 503, 504]);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 // Array params the API expects as `key[]=v` (fields[], time_ranges[], ...).
 const BRACKET_KEYS: Record<string, true> = {
   fields: true,
@@ -74,19 +82,43 @@ export async function adsRequest<T = unknown>(opts: AdsRequestOptions): Promise<
     throw new Error(`Refusing to send the API key to ${u.origin}: base URL must be https on *.openai.com.`);
   }
 
-  const res = await fetch(url, { method: opts.method, headers, body });
-  const text = await res.text();
-  let json: unknown;
-  try {
-    json = text ? JSON.parse(text) : null;
-  } catch {
-    json = text;
-  }
+  // Retrying is safe only when the server can dedupe: GET, or a request carrying an Idempotency-Key.
+  const retryable = opts.method === "GET" || Boolean(headers["Idempotency-Key"]);
+  const timeoutMs = opts.formData ? UPLOAD_TIMEOUT_MS : TIMEOUT_MS;
+  for (let attempt = 0; ; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(url, { method: opts.method, headers, body, signal: AbortSignal.timeout(timeoutMs) });
+    } catch (e) {
+      if ((e as Error)?.name === "TimeoutError") {
+        throw new Error(`Ads API ${opts.method} ${opts.path} timed out after ${timeoutMs / 1000}s.`);
+      }
+      if (retryable && attempt < MAX_RETRIES) {
+        await sleep(BACKOFF_MS[attempt]);
+        continue;
+      }
+      throw e;
+    }
+    const text = await res.text();
+    let json: unknown;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = text;
+    }
+    if (res.ok) return json as T;
 
-  if (!res.ok) {
+    const retryAfter = res.headers.get("Retry-After");
+    if (retryable && attempt < MAX_RETRIES && RETRY_STATUS.has(res.status)) {
+      const wait = retryAfter == null ? BACKOFF_MS[attempt] : Number(retryAfter) * 1000;
+      if (Number.isFinite(wait) && wait >= 0 && wait <= MAX_RETRY_WAIT_MS) {
+        await sleep(wait);
+        continue;
+      }
+    }
+
     const detail =
       typeof json === "object" && json !== null && "error" in json ? JSON.stringify(json) : text.slice(0, 2000);
-    const retryAfter = res.headers.get("Retry-After");
     const hint =
       res.status === 429
         ? ` Rate limited. ${retryAfter ? `Retry-After: ${retryAfter}s.` : "Back off and retry."}`
@@ -105,8 +137,6 @@ export async function adsRequest<T = unknown>(opts: AdsRequestOptions): Promise<
     err.body = json;
     throw err;
   }
-
-  return json as T;
 }
 
 /** Use the provided key or generate a fresh UUID (for endpoints that require one). */

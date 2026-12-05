@@ -1,6 +1,6 @@
 {
   "name": "@denisixnpm/chatgpt-openai-ads-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "MCP server for the ChatGPT Advertiser API — manage campaigns, ad groups, ads, assets, audiences, conversions, and insights from any MCP-capable agent.",
   "type": "module",
   "bin": {
